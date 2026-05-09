@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI CCTV Analysis Dashboard</title>
+
+<!-- Tailwind CSS -->
+<script src="https://cdn.tailwindcss.com"></script>
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+    body {
+        background: #0f172a;
+        color: #e2e8f0;
+        font-family: Arial, sans-serif;
+    }
+
+    .glass {
+        background: rgba(30, 41, 59, 0.8);
+        backdrop-filter: blur(12px);
+        border: 1px solid rgba(148, 163, 184, 0.15);
+    }
+
+    video, canvas {
+        border-radius: 12px;
+    }
+
+    .alert-pulse {
+        animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.7); }
+        70% { box-shadow: 0 0 0 20px rgba(239,68,68,0); }
+    }
+</style>
+</head>
+<body class="min-h-screen p-6">
+
+<div class="max-w-7xl mx-auto space-y-6">
+
+    <!-- Header -->
+    <header class="flex flex-col md:flex-row justify-between items-center gap-4">
+        <div>
+            <h1 class="text-4xl font-bold text-cyan-400">AI CCTV LLM Dashboard</h1>
+            <p class="text-slate-400">Kerberos.io-style video surveillance with AI analysis</p>
+        </div>
+        <div class="glass px-4 py-2 rounded-xl">
+            <span class="text-sm text-slate-300">Status:</span>
+            <span id="systemStatus" class="text-green-400 font-semibold">Online</span>
+        </div>
+    </header>
+
+    <!-- Controls -->
+    <section class="grid md:grid-cols-4 gap-4">
+        <button onclick="startCamera()"
+                class="bg-cyan-600 hover:bg-cyan-500 px-4 py-3 rounded-xl font-semibold">
+            Start Camera
+        </button>
+
+        <button onclick="captureFrame()"
+                class="bg-indigo-600 hover:bg-indigo-500 px-4 py-3 rounded-xl font-semibold">
+            Analyze Frame
+        </button>
+
+        <button onclick="toggleDetection()"
+                class="bg-emerald-600 hover:bg-emerald-500 px-4 py-3 rounded-xl font-semibold">
+            Toggle Detection
+        </button>
+
+        <button onclick="exportReport()"
+                class="bg-purple-600 hover:bg-purple-500 px-4 py-3 rounded-xl font-semibold">
+            Export Report
+        </button>
+    </section>
+
+    <!-- Main Layout -->
+    <section class="grid lg:grid-cols-3 gap-6">
+
+        <!-- Video Panel -->
+        <div class="lg:col-span-2 glass rounded-2xl p-4">
+            <h2 class="text-xl font-bold mb-4 text-cyan-300">Live Camera Feed</h2>
+
+            <div class="relative">
+                <video id="video" autoplay playsinline class="w-full bg-black"></video>
+                <canvas id="overlay"
+                        class="absolute top-0 left-0 w-full h-full pointer-events-none"></canvas>
+            </div>
+
+            <canvas id="captureCanvas" class="hidden"></canvas>
+        </div>
+
+        <!-- AI Analysis Panel -->
+        <div class="glass rounded-2xl p-4 space-y-4">
+            <h2 class="text-xl font-bold text-cyan-300">LLM Analysis</h2>
+
+            <div id="analysisResult"
+                 class="bg-slate-900 p-4 rounded-xl min-h-[250px] text-sm leading-relaxed overflow-y-auto">
+                Waiting for analysis...
+            </div>
+
+            <div id="threatAlert"
+                 class="hidden bg-red-600 p-4 rounded-xl alert-pulse">
+                <strong>⚠ Threat Detected!</strong>
+                <p id="threatText">Unknown activity detected.</p>
+            </div>
+        </div>
+    </section>
+
+    <!-- Statistics -->
+    <section class="glass rounded-2xl p-6">
+        <h2 class="text-xl font-bold mb-4 text-cyan-300">Detection Statistics</h2>
+        <canvas id="statsChart" height="100"></canvas>
+    </section>
+
+    <!-- Event Log -->
+    <section class="glass rounded-2xl p-6">
+        <h2 class="text-xl font-bold mb-4 text-cyan-300">Security Event Log</h2>
+        <div id="eventLog" class="space-y-2 max-h-64 overflow-y-auto text-sm"></div>
+    </section>
+</div>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('captureCanvas');
+const overlay = document.getElementById('overlay');
+const ctx = canvas.getContext('2d');
+const overlayCtx = overlay.getContext('2d');
+
+let detectionEnabled = true;
+let chart;
+
+// Sample detection stats
+const stats = {
+    Person: 12,
+    Vehicle: 5,
+    Animal: 3,
+    Unknown: 1
+};
+
+function initChart() {
+    const ctxChart = document.getElementById('statsChart').getContext('2d');
+    chart = new Chart(ctxChart, {
+        type: 'bar',
+        data: {
+            labels: Object.keys(stats),
+            datasets: [{
+                label: 'Detections',
+                data: Object.values(stats)
+            }]
+        },
+        options: {
+            plugins: {
+                legend: {
+                    labels: { color: '#e2e8f0' }
+                }
+            },
+            scales: {
+                x: { ticks: { color: '#e2e8f0' } },
+                y: { ticks: { color: '#e2e8f0' } }
+            }
+        }
+    });
+}
+
+async function startCamera() {
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false
+        });
+        video.srcObject = stream;
+
+        video.onloadedmetadata = () => {
+            overlay.width = video.videoWidth;
+            overlay.height = video.videoHeight;
+        };
+
+        logEvent('Camera started successfully.');
+    } catch (error) {
+        logEvent('Camera access denied.');
+        alert('Unable to access camera.');
+    }
+}
+
+function toggleDetection() {
+    detectionEnabled = !detectionEnabled;
+    logEvent(`Detection ${detectionEnabled ? 'enabled' : 'disabled'}.`);
+}
+
+function captureFrame() {
+    if (!detectionEnabled) {
+        logEvent('Detection is disabled.');
+        return;
+    }
+
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    ctx.drawImage(video, 0, 0);
+
+    // Convert frame to Base64 for API upload
+    const imageData = canvas.toDataURL('image/jpeg', 0.85);
+
+    // Simulated AI response
+    simulateAIAnalysis(imageData);
+}
+
+function simulateAIAnalysis(imageData) {
+    const scenarios = [
+        {
+            type: 'Person',
+            risk: 'Low',
+            description: 'A single person is standing near the entrance. No suspicious behavior detected.'
+        },
+        {
+            type: 'Vehicle',
+            risk: 'Medium',
+            description: 'A vehicle has entered the monitored zone outside normal hours.'
+        },
+        {
+            type: 'Unknown',
+            risk: 'High',
+            description: 'Unidentified motion detected in a restricted area.'
+        }
+    ];
+
+    const result = scenarios[Math.floor(Math.random() * scenarios.length)];
+
+    document.getElementById('analysisResult').innerHTML = `
+        <strong>Detected Object:</strong> ${result.type}<br>
+        <strong>Risk Level:</strong> ${result.risk}<br><br>
+        <strong>LLM Summary:</strong><br>
+        ${result.description}
+    `;
+
+    drawBoundingBox(result.type);
+
+    logEvent(`${result.type} detected. Risk: ${result.risk}`);
+
+    if (result.risk === 'High') {
+        showThreat(result.description);
+    }
+
+    if (stats[result.type] !== undefined) {
+        stats[result.type]++;
+        chart.update();
+    }
+}
+
+function drawBoundingBox(label) {
+    overlayCtx.clearRect(0, 0, overlay.width, overlay.height);
+
+    overlayCtx.strokeStyle = '#22d3ee';
+    overlayCtx.lineWidth = 4;
+    overlayCtx.strokeRect(
+        overlay.width * 0.25,
+        overlay.height * 0.2,
+        overlay.width * 0.4,
+        overlay.height * 0.5
+    );
+
+    overlayCtx.fillStyle = '#22d3ee';
+    overlayCtx.font = '20px Arial';
+    overlayCtx.fillText(label, overlay.width * 0.25, overlay.height * 0.18);
+}
+
+function showThreat(text) {
+    document.getElementById('threatAlert').classList.remove('hidden');
+    document.getElementById('threatText').textContent = text;
+}
+
+function logEvent(message) {
+    const log = document.getElementById('eventLog');
+    const entry = document.createElement('div');
+    entry.className = 'bg-slate-900 p-3 rounded-lg';
+    entry.innerHTML = `
+        <span class="text-slate-500">${new Date().toLocaleTimeString()}</span>
+        <div>${message}</div>
+    `;
+    log.prepend(entry);
+}
+
+function exportReport() {
+    const content = document.getElementById('analysisResult').innerText;
+    const blob = new Blob([content], { type: 'text/plain' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = 'ai-cctv-report.txt';
+    link.click();
+    logEvent('Analysis report exported.');
+}
+
+// Example backend integration:
+// POST /api/analyze
+// {
+//   "camera_id": "cam01",
+//   "image": "<base64>"
+// }
+//
+// Response:
+// {
+//   "objects": [{"label":"Person","confidence":0.98}],
+//   "risk": "Low",
+//   "summary": "A person is near the entrance."
+// }
+//
+// Can integrate with:
+// - [Kerberos.io](https://kerberos.io?utm_source=chatgpt.com)
+// - [OpenAI API Platform](https://platform.openai.com?utm_source=chatgpt.com)
+// - [Ollama](https://ollama.com?utm_source=chatgpt.com)
+// - [YOLO by Ultralytics](https://ultralytics.com?utm_source=chatgpt.com)
+// - [OpenCV](https://opencv.org?utm_source=chatgpt.com)
+
+initChart();
+</script>
+
+</body>
+</html>
